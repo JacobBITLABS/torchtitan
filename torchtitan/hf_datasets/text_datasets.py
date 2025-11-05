@@ -77,7 +77,6 @@ def _validate_dataset(
 
     return path, config.loader, config.sample_processor
     
-
 class HuggingFaceTextDataset(IterableDataset, Stateful):
     def __init__(
         self,
