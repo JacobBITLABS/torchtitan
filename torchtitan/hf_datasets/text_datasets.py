@@ -5,14 +5,14 @@
 # LICENSE file in the root directory of this source tree.
 
 from functools import partial
-from typing import Any, Callable
+from typing import Any, Callable, Union
 
 import torch
 
-from datasets import Dataset, load_dataset
+from datasets import Dataset, IterableDataset, load_dataset
 from datasets.distributed import split_dataset_by_node
+from mldataforge.jinx import JinxDatasetReader
 from torch.distributed.checkpoint.stateful import Stateful
-from torch.utils.data import IterableDataset
 
 from torchtitan.components.dataloader import ParallelAwareDataloader
 from torchtitan.components.tokenizer import BaseTokenizer
@@ -20,15 +20,21 @@ from torchtitan.config import JobConfig
 from torchtitan.hf_datasets import DatasetConfig
 from torchtitan.tools.logging import logger
 
-
 def _load_c4_dataset(dataset_path: str, split: str):
     """Load C4 dataset with default configuration."""
     return load_dataset(dataset_path, name="en", split=split, streaming=True)
 
-
 def _process_c4_text(sample: dict[str, Any]) -> str:
     """Process C4 dataset sample text."""
     return sample["text"]
+
+def _load_jinx_dataset(dataset_path: str, split: Union[str, None] = None):
+    """Load Jinx dataset with default configuration."""
+    return IterableDataset.from_generator(JinxDatasetReader(dataset_path, split=split, lazy=False, mmap=False).__iter__)
+
+def _process_jinx_text(sample: dict) -> str:
+    """Process Jinx dataset sample text."""
+    return sample["final"]
 
 
 # Add your dataset here - more information at docs/datasets.md
@@ -48,8 +54,12 @@ DATASETS = {
         loader=partial(_load_c4_dataset, split="validation"),
         sample_processor=_process_c4_text,
     ),
+    "test_jinx": DatasetConfig(
+        path="data/jinx_train_augmented_v2.jinx",
+        loader=partial(_load_jinx_dataset, split=None),
+        sample_processor=_process_jinx_text,
+    ),
 }
-
 
 def _validate_dataset(
     dataset_name: str, dataset_path: str | None = None
@@ -64,8 +74,9 @@ def _validate_dataset(
     config = DATASETS[dataset_name]
     path = dataset_path or config.path
     logger.info(f"Preparing {dataset_name} dataset from {path}")
-    return path, config.loader, config.sample_processor
 
+    return path, config.loader, config.sample_processor
+    
 
 class HuggingFaceTextDataset(IterableDataset, Stateful):
     def __init__(
